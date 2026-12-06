@@ -19,4 +19,11 @@ if [[ -z "${ANDROID_HOME:-}" && ! -f local.properties ]]; then
     exit 0
 fi
 
-exec ./scripts/test.sh -PlogentPluginApiMavenLocal=true
+if command -v python3 >/dev/null 2>&1 && python3 -m pytest --version >/dev/null 2>&1; then
+    exec ./scripts/test.sh -PlogentPluginApiMavenLocal=true
+fi
+
+if command -v python3 >/dev/null 2>&1; then
+    PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests/python -p 'test_*.py'
+fi
+exec ./scripts/test.sh --jvm-only -PlogentPluginApiMavenLocal=true
