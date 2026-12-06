@@ -33,25 +33,26 @@ internal class ResearchRuntime(private val runtimeVersion: String = RUNTIME_VERS
     @Volatile
     private var ready = false
 
-    suspend fun ensureReady(host: PluginHost): Result<Unit> = mutex.withLock {
-        this.host = host
-        if (ready) return@withLock Result.success(Unit)
-        val archive = host.contentArchive("plugins/insane-research")
-            .getOrElse { return@withLock Result.failure(it) }
-        if (archive.isBlank()) {
-            return@withLock Result.failure(IllegalStateException("콘텐츠 아카이브 경로가 비어 있어요."))
+    suspend fun ensureReady(host: PluginHost): Result<Unit> {
+        if (ready && this.host === host) return Result.success(Unit)
+        return mutex.withLock {
+            this.host = host
+            if (ready) return@withLock Result.success(Unit)
+            val archive = host.contentArchive("plugins/insane-research")
+                .getOrElse { return@withLock Result.failure(it) }
+            if (archive.isBlank()) {
+                return@withLock Result.failure(IllegalStateException("콘텐츠 아카이브 경로가 비어 있어요."))
+            }
+            val identity = sha256Hex("$archive\u0000${host.appVersion}")
+            val executed = host.shell(deployCommand(archive, identity), DEPLOY_TIMEOUT_SECONDS)
+                .getOrElse { return@withLock Result.failure(it) }
+            val output = executed.output
+            if (!executed.success || (!output.contains(DEPLOYED_MARKER) && !output.contains(READY_MARKER))) {
+                return@withLock Result.failure(IllegalStateException(failureReason(output)))
+            }
+            ready = true
+            Result.success(Unit)
         }
-        val identity = MessageDigest.getInstance("SHA-256")
-            .digest("$archive\u0000${host.appVersion}".toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-        val executed = host.shell(deployCommand(archive, identity), DEPLOY_TIMEOUT_SECONDS)
-            .getOrElse { return@withLock Result.failure(it) }
-        val output = executed.output
-        if (!executed.success || (!output.contains(DEPLOYED_MARKER) && !output.contains(READY_MARKER))) {
-            return@withLock Result.failure(IllegalStateException(failureReason(output)))
-        }
-        ready = true
-        Result.success(Unit)
     }
 
     suspend fun execute(command: String, timeoutSeconds: Int): Result<ProcessResult> {
@@ -61,74 +62,138 @@ internal class ResearchRuntime(private val runtimeVersion: String = RUNTIME_VERS
         return activeHost.shell(command, timeoutSeconds)
     }
 
-    internal fun deployCommand(apkPath: String, identity: String): String = """
-        |export PATH=/data/data/com.termux/files/usr/bin:${'$'}PATH
-        |DIR="${'$'}HOME/.logent/plugins/insane-research"
-        |mkdir -p "${'$'}DIR" || { echo "INSANE_RESEARCH_DIR_FAILED"; exit 1; }
-        |if [ "$(cat "${'$'}DIR/VERSION" 2>/dev/null)" = '$runtimeVersion' ] && [ "$(cat "${'$'}DIR/CONTENT" 2>/dev/null)" = '$identity' ] && [ -f "${'$'}DIR/scripts/validate_ledger.py" ]; then
-        |  echo "$READY_MARKER"
-        |  exit 0
-        |fi
-        |command -v python3 >/dev/null 2>&1 || { echo "INSANE_RESEARCH_PYTHON_MISSING"; exit 78; }
-        |command -v unzip >/dev/null 2>&1 || { echo "INSANE_RESEARCH_UNZIP_MISSING"; exit 78; }
-        |APK=${shellQuote(apkPath)}
-        |STAGE=${'$'}(mktemp -d "${'$'}DIR/stage.XXXXXXXX") || { echo "INSANE_RESEARCH_STAGE_FAILED"; exit 1; }
-        |trap 'rm -rf "${'$'}STAGE"' EXIT
-        |unzip -p "${'$'}APK" '$RUNTIME_ASSET_ENTRY' > "${'$'}STAGE/runtime.zip" 2>/dev/null || { echo "INSANE_RESEARCH_ASSET_FAILED"; exit 1; }
-        |[ -s "${'$'}STAGE/runtime.zip" ] || { echo "INSANE_RESEARCH_ASSET_EMPTY"; exit 1; }
-        |python3 - "${'$'}STAGE/runtime.zip" "${'$'}STAGE/unpacked" <<'PY'
-        |import pathlib, sys, zipfile
-        |archive = pathlib.Path(sys.argv[1])
-        |stage = pathlib.Path(sys.argv[2])
-        |stage.mkdir(parents=True, exist_ok=True)
-        |try:
-        |    with zipfile.ZipFile(archive) as z:
-        |        for info in z.infolist():
-        |            parts = pathlib.PurePosixPath(info.filename).parts
-        |            if info.filename.startswith("/") or ".." in parts:
-        |                raise SystemExit("unsafe zip path")
-        |        z.extractall(stage)
-        |except Exception as exc:
-        |    print(f"INSANE_RESEARCH_EXTRACT_FAILED: ${'$'}{exc}", file=sys.stderr)
-        |    raise SystemExit(1)
-        |PY
-        |[ "${'$'}?" -eq 0 ] || { echo "INSANE_RESEARCH_EXTRACT_FAILED"; exit 1; }
-        |for part in scripts refs templates; do
-        |  [ -d "${'$'}STAGE/unpacked/${'$'}part" ] || { echo "INSANE_RESEARCH_LAYOUT_FAILED:${'$'}part"; exit 1; }
-        |done
-        |[ -f "${'$'}STAGE/unpacked/scripts/validate_ledger.py" ] || { echo "INSANE_RESEARCH_SCRIPTS_MISSING"; exit 1; }
-        |mkdir "${'$'}STAGE/previous" || exit 1
-        |for part in scripts refs templates; do
-        |  if [ -e "${'$'}DIR/${'$'}part" ]; then
-        |    cp -a "${'$'}DIR/${'$'}part" "${'$'}STAGE/previous/${'$'}part" || exit 1
-        |  fi
-        |done
-        |printf '%s' '$identity' > "${'$'}STAGE/CONTENT" || exit 1
-        |# 중간에 종료되면 어떤 콘텐츠 선택도 다음 시작에 다시 배포하게 해요.
-        |rm -f "${'$'}DIR/CONTENT" || exit 1
-        |for part in scripts refs templates; do
-        |  if ! { rm -rf "${'$'}DIR/${'$'}part" && mv "${'$'}STAGE/unpacked/${'$'}part" "${'$'}DIR/${'$'}part"; }; then
-        |    for restore in scripts refs templates; do
-        |      rm -rf "${'$'}DIR/${'$'}restore"
-        |      if [ -e "${'$'}STAGE/previous/${'$'}restore" ]; then
-        |        mv "${'$'}STAGE/previous/${'$'}restore" "${'$'}DIR/${'$'}restore"
-        |      fi
-        |    done
-        |    echo "INSANE_RESEARCH_REPLACE_FAILED:${'$'}part"; exit 1
-        |  fi
-        |done
-        |chmod 700 "${'$'}DIR/scripts/"*.py "${'$'}DIR/refs/"*.py 2>/dev/null || true
-        |for file in LICENSE LOGENT-NOTICE.md UPSTREAM_COMMIT; do
-        |  [ -f "${'$'}STAGE/unpacked/${'$'}file" ] && cp -f "${'$'}STAGE/unpacked/${'$'}file" "${'$'}DIR/${'$'}file"
-        |done
-        |test -f "${'$'}DIR/scripts/validate_ledger.py" || { echo "INSANE_RESEARCH_SCRIPTS_MISSING"; exit 1; }
-        |printf '%s' '$runtimeVersion' > "${'$'}DIR/VERSION" || exit 1
-        |mv -f "${'$'}STAGE/CONTENT" "${'$'}DIR/CONTENT" || exit 1
-        |echo "$DEPLOYED_MARKER"
-    """.trimMargin()
+    internal fun deployCommand(apkPath: String, identity: String): String {
+        val quotedApk = shellQuote(apkPath)
+        return buildString(DEPLOY_BASE_LENGTH + runtimeVersion.length * 2 + identity.length * 2 + quotedApk.length) {
+            append(DEPLOY_PREFIX)
+            append(runtimeVersion)
+            append(DEPLOY_AFTER_VERSION)
+            append(identity)
+            append(DEPLOY_AFTER_CONTENT_CHECK)
+            append(quotedApk)
+            append('\n')
+            append(DEPLOY_AFTER_APK)
+            append(identity)
+            append(DEPLOY_AFTER_STAGE_CONTENT)
+            append(runtimeVersion)
+            append(DEPLOY_SUFFIX)
+        }
+    }
 
-    private fun failureReason(output: String): String =
-        output.lineSequence().firstOrNull { it.contains("INSANE_RESEARCH_") }
-            ?: output.lineSequence().lastOrNull { it.isNotBlank() }
-            ?: "insane-research 런타임 배포에 실패했어요."
+    private fun failureReason(output: String): String {
+        var lastNonBlank: String? = null
+        for (line in output.lineSequence()) {
+            if (line.contains("INSANE_RESEARCH_")) return line
+            if (line.isNotBlank()) lastNonBlank = line
+        }
+        return lastNonBlank ?: "insane-research 런타임 배포에 실패했어요."
+    }
+
+    private companion object {
+        const val HEX_CHARS = "0123456789abcdef"
+
+        // 정적 셸 템플릿은 클래스 적재 시 한 번만 trimMargin 처리해요.
+        val DEPLOY_PREFIX = """
+            |export PATH=/data/data/com.termux/files/usr/bin:${'$'}PATH
+            |DIR="${'$'}HOME/.logent/plugins/insane-research"
+            |mkdir -p "${'$'}DIR" || { echo "INSANE_RESEARCH_DIR_FAILED"; exit 1; }
+            |if [ "$(cat "${'$'}DIR/VERSION" 2>/dev/null)" = '
+        """.trimMargin()
+
+        const val DEPLOY_AFTER_VERSION = "' ] && [ \"\$(cat \"\$DIR/CONTENT\" 2>/dev/null)\" = '"
+
+        val DEPLOY_AFTER_CONTENT_CHECK = """
+            |' ] && [ -f "${'$'}DIR/scripts/validate_ledger.py" ]; then
+            |  echo "$READY_MARKER"
+            |  exit 0
+            |fi
+            |command -v python3 >/dev/null 2>&1 || { echo "INSANE_RESEARCH_PYTHON_MISSING"; exit 78; }
+            |command -v unzip >/dev/null 2>&1 || { echo "INSANE_RESEARCH_UNZIP_MISSING"; exit 78; }
+            |APK=
+        """.trimMargin()
+
+        val DEPLOY_AFTER_APK = """
+            |STAGE=${'$'}(mktemp -d "${'$'}DIR/stage.XXXXXXXX") || { echo "INSANE_RESEARCH_STAGE_FAILED"; exit 1; }
+            |trap 'rm -rf "${'$'}STAGE"' EXIT
+            |unzip -p "${'$'}APK" '$RUNTIME_ASSET_ENTRY' > "${'$'}STAGE/runtime.zip" 2>/dev/null || { echo "INSANE_RESEARCH_ASSET_FAILED"; exit 1; }
+            |[ -s "${'$'}STAGE/runtime.zip" ] || { echo "INSANE_RESEARCH_ASSET_EMPTY"; exit 1; }
+            |python3 - "${'$'}STAGE/runtime.zip" "${'$'}STAGE/unpacked" <<'PY'
+            |import pathlib, sys, zipfile
+            |archive = pathlib.Path(sys.argv[1])
+            |stage = pathlib.Path(sys.argv[2])
+            |stage.mkdir(parents=True, exist_ok=True)
+            |try:
+            |    with zipfile.ZipFile(archive) as z:
+            |        for info in z.infolist():
+            |            parts = pathlib.PurePosixPath(info.filename).parts
+            |            if info.filename.startswith("/") or ".." in parts:
+            |                raise SystemExit("unsafe zip path")
+            |        z.extractall(stage)
+            |except Exception as exc:
+            |    print(f"INSANE_RESEARCH_EXTRACT_FAILED: ${'$'}{exc}", file=sys.stderr)
+            |    raise SystemExit(1)
+            |PY
+            |[ "${'$'}?" -eq 0 ] || { echo "INSANE_RESEARCH_EXTRACT_FAILED"; exit 1; }
+            |for part in scripts refs templates; do
+            |  [ -d "${'$'}STAGE/unpacked/${'$'}part" ] || { echo "INSANE_RESEARCH_LAYOUT_FAILED:${'$'}part"; exit 1; }
+            |done
+            |[ -f "${'$'}STAGE/unpacked/scripts/validate_ledger.py" ] || { echo "INSANE_RESEARCH_SCRIPTS_MISSING"; exit 1; }
+            |mkdir "${'$'}STAGE/previous" || exit 1
+            |for part in scripts refs templates; do
+            |  if [ -e "${'$'}DIR/${'$'}part" ]; then
+            |    cp -a "${'$'}DIR/${'$'}part" "${'$'}STAGE/previous/${'$'}part" || exit 1
+            |  fi
+            |done
+            |printf '%s' '
+        """.trimMargin()
+
+        val DEPLOY_AFTER_STAGE_CONTENT = """
+            |' > "${'$'}STAGE/CONTENT" || exit 1
+            |# 중간에 종료되면 어떤 콘텐츠 선택도 다음 시작에 다시 배포하게 해요.
+            |rm -f "${'$'}DIR/CONTENT" || exit 1
+            |for part in scripts refs templates; do
+            |  if ! { rm -rf "${'$'}DIR/${'$'}part" && mv "${'$'}STAGE/unpacked/${'$'}part" "${'$'}DIR/${'$'}part"; }; then
+            |    for restore in scripts refs templates; do
+            |      rm -rf "${'$'}DIR/${'$'}restore"
+            |      if [ -e "${'$'}STAGE/previous/${'$'}restore" ]; then
+            |        mv "${'$'}STAGE/previous/${'$'}restore" "${'$'}DIR/${'$'}restore"
+            |      fi
+            |    done
+            |    echo "INSANE_RESEARCH_REPLACE_FAILED:${'$'}part"; exit 1
+            |  fi
+            |done
+            |chmod 700 "${'$'}DIR/scripts/"*.py "${'$'}DIR/refs/"*.py 2>/dev/null || true
+            |for file in LICENSE LOGENT-NOTICE.md UPSTREAM_COMMIT; do
+            |  [ -f "${'$'}STAGE/unpacked/${'$'}file" ] && cp -f "${'$'}STAGE/unpacked/${'$'}file" "${'$'}DIR/${'$'}file"
+            |done
+            |test -f "${'$'}DIR/scripts/validate_ledger.py" || { echo "INSANE_RESEARCH_SCRIPTS_MISSING"; exit 1; }
+            |printf '%s' '
+        """.trimMargin()
+
+        val DEPLOY_SUFFIX = """
+            |' > "${'$'}DIR/VERSION" || exit 1
+            |mv -f "${'$'}STAGE/CONTENT" "${'$'}DIR/CONTENT" || exit 1
+            |echo "$DEPLOYED_MARKER"
+        """.trimMargin()
+
+        val DEPLOY_BASE_LENGTH =
+            DEPLOY_PREFIX.length +
+                DEPLOY_AFTER_VERSION.length +
+                DEPLOY_AFTER_CONTENT_CHECK.length +
+                DEPLOY_AFTER_APK.length +
+                DEPLOY_AFTER_STAGE_CONTENT.length +
+                DEPLOY_SUFFIX.length +
+                1
+
+        fun sha256Hex(input: String): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+            val chars = CharArray(digest.size * 2)
+            for (i in digest.indices) {
+                val value = digest[i].toInt() and 0xff
+                chars[i * 2] = HEX_CHARS[value ushr 4]
+                chars[i * 2 + 1] = HEX_CHARS[value and 0x0f]
+            }
+            return String(chars)
+        }
+    }
 }
