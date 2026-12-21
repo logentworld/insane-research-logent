@@ -15,8 +15,8 @@ import java.util.Locale
 /**
  * insane-research 세션·검증 게이트 도구와 스킬 본문을 제공하는 플러그인이에요.
  *
- * 러닝타임 Python 자산은 APK의 `runtime.zip`을 Termux에 배포해 쓰고, 스킬 본문·참조는
- * APK 자산에서 바로 읽어요. 코어는 이 플러그인의 존재를 몰라도 `deep_research` 계약만으로 써요.
+ * 런타임 Python 자산은 플러그인 패키지의 `runtime.zip`을 Termux에 배포해 쓰고, 스킬 본문·참조는
+ * 플러그인 자산에서 바로 읽어요. 코어는 이 플러그인의 존재를 몰라도 `deep_research` 계약만으로 써요.
  */
 class InsaneResearchPlugin : LogentPlugin {
     override val id: String = "com.sleepysoong.logent.insane-research"
@@ -24,7 +24,8 @@ class InsaneResearchPlugin : LogentPlugin {
     override val version: String = BuildConfig.PLUGIN_VERSION
 
     // 플러그인 스캔 단계에서는 런타임과 도구 래퍼를 즉시 만들지 않고 첫 사용 시 지연 초기화해요.
-    private val runtime by lazy { ResearchRuntime() }
+    private val runtimeDelegate = lazy { ResearchRuntime() }
+    private val runtime by runtimeDelegate
     private val tool by lazy { DeepResearchTool(runtime) }
     private val providedTools: List<PluginTool> by lazy {
         listOf(
@@ -57,6 +58,10 @@ class InsaneResearchPlugin : LogentPlugin {
 
     override suspend fun ensureReady(host: PluginHost): Result<Unit> = runtime.ensureReady(host)
 
+    override fun onSessionReset() {
+        if (runtimeDelegate.isInitialized()) runtime.reset()
+    }
+
     private companion object {
         val TOOL_ACCESS = setOf(ToolAccess.WRITE)
 
@@ -76,7 +81,7 @@ class InsaneResearchPlugin : LogentPlugin {
                     listOf("start", "status", "resume", "merge", "snapshot", "validate", "verify", "eval"),
                 )
                 stringProperty("topic", "start에서 만들 리서치 주제. 300자 이하.")
-                stringProperty("session", "RESEARCH 바로 아래의 세션 폴더 이름. 경로 구분자와 '..'는 거부한다.")
+                stringProperty("session", "RESEARCH 바로 아래의 세션 폴더 이름. 경로 구분자와 '..'는 거부해요.")
                 stringProperty("browser_manifest", "snapshot에서만 쓰는 브라우저 원문 manifest의 세션 기준 JSON 상대 경로예요.")
             }
         }

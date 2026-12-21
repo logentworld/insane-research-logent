@@ -33,6 +33,10 @@ internal class ResearchRuntime(private val runtimeVersion: String = RUNTIME_VERS
     @Volatile
     private var ready = false
 
+    fun reset() {
+        ready = false
+    }
+
     suspend fun ensureReady(host: PluginHost): Result<Unit> {
         if (ready && this.host === host) return Result.success(Unit)
         return mutex.withLock {

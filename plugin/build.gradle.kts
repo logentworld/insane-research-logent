@@ -49,7 +49,7 @@ val runtimeZip = tasks.register<Zip>("insaneResearchRuntimeZip") {
     destinationDirectory.set(layout.buildDirectory.dir("generated/pluginAssets/plugins/insane-research"))
 }
 
-// 스킬 본문은 APK 자산에서 바로 읽어요. Gradle이 저장소 원본을 자산 트리로 동기화해요.
+// 스킬 본문은 플러그인 패키지 자산에서 바로 읽어요. Gradle이 저장소 원본을 자산 트리로 동기화해요.
 val skillAssets = tasks.register<Sync>("insaneResearchSkillAssets") {
     into(layout.buildDirectory.dir("generated/pluginAssets/plugins/insane-research/skills"))
     from(repositoryRoot.resolve("skills/insane-research-main")) {
@@ -77,7 +77,7 @@ extensions.getByType<com.android.build.gradle.BaseExtension>().sourceSets.getByN
 )
 apply(from = pluginRepository.resolve("scripts/artifacts.gradle.kts"))
 
-// 자산이 없으면 APK에 빈 plugin 자산이 들어가므로 mergeAssets가 반드시 두 태스크를 기다려요.
+// 자산이 없으면 플러그인 패키지에 빈 자산이 들어가므로 mergeAssets가 반드시 두 태스크를 기다려요.
 tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.configureEach {
     dependsOn(stagedAssets)
 }
@@ -87,7 +87,9 @@ tasks.matching { it.name.contains("Lint", ignoreCase = true) }.configureEach {
 }
 
 dependencies {
-    implementation("${apiPin.getProperty("group")}:${apiPin.getProperty("artifact")}:${apiPin.getProperty("version")}")
+    val apiArtifact = "${apiPin.getProperty("group")}:${apiPin.getProperty("artifact")}:${apiPin.getProperty("version")}"
+    compileOnly(apiArtifact)
+    testImplementation(apiArtifact)
     testImplementation("junit:junit:4.13.2")
 }
 

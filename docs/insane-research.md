@@ -1,7 +1,7 @@
 # insane-research 통합
 
 Logent는 [fivetaku/insane-research](https://github.com/fivetaku/insane-research) 2.11.1
-(커밋 `8f92b33d5d806a5437cc9e9d2e8b795ecc421315`, MIT)의 7단계 리서치 스킬을 기본 내장해요.
+(커밋 `8f92b33d5d806a5437cc9e9d2e8b795ecc421315`, MIT)의 7단계 리서치 스킬을 독립 `.lpg` 플러그인으로 제공해요.
 검색·페이지 읽기는 `web_search`·`web_fetch`·HTTP/curl/urllib와 코어 내장 `browser_use`를 써요.
 리서치 세션·출처 등록·claim ledger·원문 대조·보고서 게이트를 `deep_research` 도구가 맡아요.
 
@@ -15,7 +15,7 @@ key는 GitHub 계정·조직·Android id에서 추론하지 않아요. 픽셀 `c
 
 | 항목 | 위치 |
 |---|---|
-| 메인 스킬 | `skills/insane-research-main/SKILL.md` (APK 자산) |
+| 메인 스킬 | `skills/insane-research-main/SKILL.md` (`.lpg` 플러그인 자산) |
 | 쿼리 빌더 | `skills/insane-research-query/SKILL.md` |
 | 레퍼런스 이미지 수집 | `skills/insane-research-refs/SKILL.md` |
 | 참조·템플릿·예시 | 같은 스킬 디렉터리의 `references/`·`assets/templates/`·`examples/` |
@@ -68,16 +68,16 @@ Claude Code의 `AskUserQuestion`·`Workflow`·`Task`·`WebSearch`·`WebFetch`는
 - 표시 출력은 26KB로 제한하고, 세션 파일은 workspace의 `RESEARCH/` 안에서만 다뤄요.
 - 검증 게이트는 결정론적이지만, 서브에이전트의 조사 품질·검색 엔진의 가용성·원문 스냅샷 성공 여부는
   결과에 영향을 줘요. 검증되지 않은 주장은 `Unresolved`/`Refuted`로 남겨요.
-- API 4.0.0의 정식 `browser_use` ego-browser DOM·탐색·입력을 사용해요. 별도 launch·MCP 설치·로컬 Playwright는 사용하지 않아요. 픽셀 확인은 선택적 `computer_use`이고 필수 단계가 아니에요. 일반 의존성 `ensureReady`를 자동 실행하지 않아요.
+- API 5.0.1(`logent-plugin-api:5.0.1`)을 대상으로 코어 내장 `browser_use` ego-browser DOM·탐색·입력을 사용해요. 별도 launch·MCP 설치·로컬 Playwright는 사용하지 않아요. 픽셀 확인은 코어 내장 `computer_use`이고 필수 단계가 아니에요. 일반 의존성 `ensureReady`를 자동 실행하지 않아요.
 - 실제 기기에서 전체 7단계를 실행한 E2E는 아직 확인하지 않았어요. 스크립트 CLI·세션 생성·JVM 계약·
-  APK 자산·배포 스크립트를 검증했고, 실제 Termux 리서치는 사용자가 요청할 때 확인해요.
+  플러그인 자산·배포 스크립트를 검증했고, 실제 Termux 리서치는 사용자가 요청할 때 확인해요.
 
 ## 검증
 
 - `DeepResearchToolTest`: start/status/gate 실패/snapshot/배포 실패/세션 이탈·인자 검증.
 - `TermuxScriptsTest`: ZIP 추출 성공 뒤에만 VERSION을 쓰고, 손상 ZIP은 버전을 남기지 않아요.
 - `test_insane_research.py`: `orchestrator.py init/status/list`와 `ledger_schema: 2`를 확인해요.
-- `SkillCatalogNativeTest`: 세 스킬·참조·게이트 스크립트를 APK 자산에서 읽고, 런타임 실패를 본문에 알려요.
+- `SkillCatalogNativeTest`: 세 스킬·참조·게이트 스크립트를 플러그인 자산에서 읽고, 런타임 실패를 본문에 알려요.
 - `ResearchCommandTest`: `/research`·`/insane-research` 모드별 안내.
 
 ## 브라우저 원문 manifest

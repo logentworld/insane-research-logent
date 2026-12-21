@@ -44,14 +44,17 @@ scripts/                       검증·`.lpg`·릴리스
 
 ## 검증과 빌드
 
-Android SDK 37, JDK 21, Python 3.11 이상이 필요해요. API artifact는
+Android SDK 37, JDK 21, Python 3.11 이상이 필요해요. API artifact(`com.sleepysoong.logent:logent-plugin-api:5.0.1`)는
 `plugin-api.lock`에 고정하며 GitHub Packages 읽기 권한이 있는 `GITHUB_ACTOR`와
-`GITHUB_TOKEN`을 환경에서 받아요.
+`GITHUB_TOKEN`을 환경에서 받아요. 로컬에 발행한 API를 쓰려면 `-PlogentPluginApiMavenLocal=true`를 넘겨요.
 
 ```bash
+# 로컬 Git 훅 활성화(pre-commit: 금지 경로·매니페스트·잠금·포맷, pre-push: 테스트·lint)
+./scripts/install-hooks.sh
+
 ./scripts/test.sh --python-only
-./scripts/test.sh
-./scripts/build.sh
+./scripts/test.sh -PlogentPluginApiMavenLocal=true
+./scripts/build.sh -PlogentPluginApiMavenLocal=true
 # build/dist/logent-insane-research-v<VERSION>.lpg
 ```
 

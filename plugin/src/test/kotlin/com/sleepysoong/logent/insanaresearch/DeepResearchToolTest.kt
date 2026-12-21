@@ -30,10 +30,13 @@ class DeepResearchToolTest {
         return plugin to host
     }
 
-    private suspend fun InsaneResearchPlugin.run(arguments: JsonObject): ToolResult =
+    private suspend fun InsaneResearchPlugin.run(
+        arguments: JsonObject,
+        workspace: String = "/workspace",
+    ): ToolResult =
         tools().single().execute(
             arguments,
-            PluginContext(sessionId = "session", workspace = "/workspace"),
+            PluginContext(sessionId = "session", workspace = workspace),
         )
 
     @Test
@@ -278,5 +281,70 @@ class DeepResearchToolTest {
         plugin.ensureReady(host).getOrThrow()
 
         assertEquals(1, host.commands.size)
+    }
+
+    @Test
+    fun `workspace 경로로 먼저 이동한 뒤 세션 검사와 스크립트를 실행해요`() = runBlocking {
+        val (plugin, host) = plugin { command ->
+            if (deployment(command)) {
+                Result.success(ProcessResult(0, "INSANE_RESEARCH_DEPLOYED", false))
+            } else {
+                Result.success(ProcessResult(0, "ok", false))
+            }
+        }
+
+        val absResult = plugin.run(
+            args("""{"action":"validate","session":"topic_1"}"""),
+            workspace = "/workspace/project",
+        )
+        assertFalse(absResult.text, absResult.isError)
+        val absCommand = host.commands.last()
+        val absCd = "cd '/workspace/project' || { printf '작업 디렉터리를 열지 못했어요: %s\\n' '/workspace/project'; exit 1; }"
+        assertTrue(absCommand.contains(absCd))
+        assertTrue(absCommand.indexOf(absCd) < absCommand.indexOf("test -f 'RESEARCH/topic_1/state.json'"))
+        assertTrue(absCommand.indexOf(absCd) < absCommand.indexOf("python3 "))
+
+        val homeRelResult = plugin.run(
+            args("""{"action":"start","topic":"AI"}"""),
+            workspace = "~/proj",
+        )
+        assertFalse(homeRelResult.text, homeRelResult.isError)
+        val homeRelCommand = host.commands.last()
+        val homeRelCd = "cd \"\$HOME/\"'proj' || { printf '작업 디렉터리를 열지 못했어요: %s\\n' '~/proj'; exit 1; }"
+        assertTrue(homeRelCommand.contains(homeRelCd))
+        assertTrue(homeRelCommand.indexOf(homeRelCd) < homeRelCommand.indexOf("python3 "))
+
+        for (defaultWs in listOf("", "   ", "~")) {
+            val defaultResult = plugin.run(args("""{"action":"status"}"""), workspace = defaultWs)
+            assertFalse(defaultResult.text, defaultResult.isError)
+            assertTrue(host.commands.last().contains("cd \"\$HOME\" || { printf '작업 디렉터리를 열지 못했어요: %s\\n' '~'; exit 1; }"))
+        }
+    }
+
+    @Test
+    fun `제어 문자가 섞인 workspace는 실행 전에 거부해요`() = runBlocking {
+        val (plugin, host) = plugin()
+        val before = host.commands.size
+
+        for (bad in listOf("/workspace\nrm -rf /", "/workspace\recho hi", "/workspace\u0000bad")) {
+            val result = plugin.run(args("""{"action":"status"}"""), workspace = bad)
+            assertTrue(result.isError)
+        }
+        assertEquals(before, host.commands.size)
+    }
+
+    @Test
+    fun `onSessionReset 뒤 ensureReady를 다시 부르면 콘텐츠 아카이브를 다시 확인해요`() = runBlocking {
+        val host = FakePluginHost()
+        val plugin = InsaneResearchPlugin()
+
+        plugin.ensureReady(host).getOrThrow()
+        assertEquals(1, host.contentArchiveCalls)
+
+        plugin.onSessionReset()
+        plugin.ensureReady(host).getOrThrow()
+
+        assertEquals(2, host.contentArchiveCalls)
+        assertEquals(2, host.commands.size)
     }
 }

@@ -27,6 +27,8 @@ internal class DeepResearchTool(private val runtime: ResearchRuntime) {
     ): ToolResult {
         val request = parseAndValidate(arguments)
         if (request.error != null) return ToolResult(request.error, isError = true)
+        val workspace = resolveWorkspace(context.workspace)
+            ?: return ToolResult("작업 디렉터리 경로가 올바르지 않아요.", isError = true)
         return lock.withLock {
             val action = request.action
             val topic = request.topic
@@ -39,6 +41,11 @@ internal class DeepResearchTool(private val runtime: ResearchRuntime) {
 
             val command = buildString(256) {
                 append("source \"\$HOME/.logent/env\" 2>/dev/null || true\n")
+                append("cd ")
+                append(workspace.first)
+                append(" || { printf '작업 디렉터리를 열지 못했어요: %s\\n' ")
+                append(shellQuote(workspace.second))
+                append("; exit 1; }\n")
                 if (session != null && action != "start") {
                     append("test -f ")
                     append(shellQuote("RESEARCH/$session/state.json"))
@@ -168,6 +175,21 @@ internal class DeepResearchTool(private val runtime: ResearchRuntime) {
     }
 
     private fun scriptPath(name: String): String = "\"\$HOME/.logent/plugins/insane-research/scripts/$name\""
+
+    private fun resolveWorkspace(rawWorkspace: String): Pair<String, String>? {
+        if (rawWorkspace.any { it == '\u0000' || it == '\n' || it == '\r' }) return null
+        val workspace = rawWorkspace.trim()
+        val target = when {
+            workspace.isEmpty() || workspace == "~" -> "\"\$HOME\""
+            workspace.startsWith("~/") -> {
+                val rest = workspace.removePrefix("~/")
+                if (rest.isEmpty()) "\"\$HOME\"" else "\"\$HOME/\"${shellQuote(rest)}"
+            }
+            else -> shellQuote(workspace)
+        }
+        val display = if (workspace.isEmpty()) "~" else workspace
+        return target to display
+    }
 
     private fun parseAndValidate(arguments: JsonObject): ValidatedRequest {
         if (arguments.keys.any { it !in ALLOWED_ARGS }) {
